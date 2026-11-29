@@ -5,14 +5,23 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createSupabaseAdminClient } from '../../config/supabase.config.js';
+import type { ZodType } from 'zod';
 import { PromoBannerSchema } from './promo-banner.schema.js';
+import { WhatsAppNumbersSchema } from './whatsapp-numbers.schema.js';
+
+/** Validator and error label for every setting an admin can write. */
+const SETTING_SCHEMAS: Record<string, { schema: ZodType; label: string }> = {
+  promo_banner: { schema: PromoBannerSchema, label: 'promo banner' },
+  whatsapp_numbers: { schema: WhatsAppNumbersSchema, label: 'WhatsApp' },
+};
 
 /**
  * Keys the public (unauthenticated) GET endpoints may expose. Everything
  * else — payment config, contact info, keys — stays admin-only. The frontend
- * reads exactly one public key today: `promo_banner`.
+ * reads `promo_banner` and `whatsapp_numbers` (the support numbers shown in
+ * the footer, contact page and chat button — public by design).
  */
-const PUBLIC_SETTINGS_KEYS = ['promo_banner'];
+const PUBLIC_SETTINGS_KEYS = ['promo_banner', 'whatsapp_numbers'];
 
 /**
  * Keys an admin write is allowed to create/update. The write path uses the
@@ -20,17 +29,18 @@ const PUBLIC_SETTINGS_KEYS = ['promo_banner'];
  * could seed arbitrary rows into `site_settings`. Extend this list when a new
  * setting is actually wired up.
  */
-const WRITABLE_SETTINGS_KEYS = ['promo_banner'];
+const WRITABLE_SETTINGS_KEYS = Object.keys(SETTING_SCHEMAS);
 
 @Injectable()
 export class SiteSettingsService {
   private supabase = createSupabaseAdminClient();
 
-  private validateValue(value: unknown) {
-    const result = PromoBannerSchema.safeParse(value);
+  private validateValue(key: string, value: unknown) {
+    const { schema, label } = SETTING_SCHEMAS[key];
+    const result = schema.safeParse(value);
     if (!result.success) {
       throw new BadRequestException({
-        message: 'Invalid promo banner settings',
+        message: `Invalid ${label} settings`,
         errors: result.error.issues.map((issue) => ({
           field: issue.path.join('.'),
           message: issue.message,
@@ -81,7 +91,7 @@ export class SiteSettingsService {
     }
 
     const updatePayload: Record<string, unknown> = {
-      value: this.validateValue(value),
+      value: this.validateValue(key, value),
       updated_at: new Date().toISOString(),
     };
     if (userId) updatePayload.updated_by = userId;
@@ -116,7 +126,7 @@ export class SiteSettingsService {
 
     const updates = Object.entries(settings).map(([key, value]) => ({
       key,
-      value: this.validateValue(value),
+      value: this.validateValue(key, value),
       updated_by: userId,
       updated_at: new Date().toISOString(),
     }));

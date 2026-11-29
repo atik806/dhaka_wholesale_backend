@@ -91,3 +91,91 @@ describe('Promo banner persistence', () => {
     ).rejects.toBeInstanceOf(InternalServerErrorException);
   });
 });
+
+describe('WhatsApp numbers persistence', () => {
+  const from = jest.fn();
+  const upsert = jest.fn();
+  const select = jest.fn();
+  let service: SiteSettingsService;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(createSupabaseAdminClient).mockReturnValue({ from } as never);
+    from.mockReturnValue({ upsert });
+    upsert.mockReturnValue({ select });
+    select.mockResolvedValue({ data: [], error: null });
+    service = new SiteSettingsService();
+  });
+
+  it('stores numbers in wa.me form with trimmed labels', async () => {
+    await service.updateMany(
+      {
+        whatsapp_numbers: {
+          numbers: [
+            { label: ' Sales ', number: '01712-345 678' },
+            { label: '', number: '+880 1812 345678' },
+            { label: 'UK office', number: '+44 7911 123456' },
+          ],
+        },
+      },
+      'admin-id',
+    );
+    expect(upsert).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          key: 'whatsapp_numbers',
+          updated_by: 'admin-id',
+          value: {
+            numbers: [
+              { label: 'Sales', number: '8801712345678' },
+              { label: '', number: '8801812345678' },
+              { label: 'UK office', number: '447911123456' },
+            ],
+          },
+        }),
+      ],
+      { onConflict: 'key' },
+    );
+  });
+
+  it('accepts an empty list so every number can be removed', async () => {
+    await service.updateMany({ whatsapp_numbers: { numbers: [] } });
+    expect(upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    null,
+    [],
+    {},
+    { numbers: 'x' },
+    { numbers: [{ label: 'a', number: 'abc' }] },
+    { numbers: [{ label: 'a', number: '0171234567' }] },
+    { numbers: [{ label: 'a', number: '880171234567' }] },
+    { numbers: [{ label: 'a', number: '12345' }] },
+    { numbers: [{ label: 'x'.repeat(41), number: '01712345678' }] },
+    {
+      numbers: [
+        { label: 'a', number: '01712345678' },
+        { label: 'b', number: '+8801712345678' },
+      ],
+    },
+    {
+      numbers: Array.from({ length: 11 }, (_, i) => ({
+        label: '',
+        number: `0171234${String(i).padStart(4, '0')}`,
+      })),
+    },
+  ])('rejects invalid WhatsApp data before writing: %j', async (value) => {
+    await expect(
+      service.updateMany({ whatsapp_numbers: value }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('still rejects keys that are not wired up', async () => {
+    await expect(
+      service.updateMany({ payment_keys: { secret: 'x' } }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+});
