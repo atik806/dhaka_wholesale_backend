@@ -112,6 +112,7 @@ export class OperationsService {
     if (!c || !allows(access.permissions, c.permission))
       throw new ForbiddenException('Insufficient permissions');
     let query = this.db.from(c.table).select(c.select, { count: 'exact' });
+    if (resource === 'inventory') query = query.is('archived_at', null);
     if (q.status)
       query = query.eq(resource === 'reviews' ? 'status' : 'status', q.status);
     if (q.assigned_to && resource === 'reviews')

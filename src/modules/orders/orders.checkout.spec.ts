@@ -9,6 +9,7 @@ import type { ComboDeal } from '../offers/promotions-pricing.js';
 import type { OffersService } from '../offers/offers.service.js';
 import type { PromotionsService } from '../offers/promotions.service.js';
 import type { CheckoutOrderDto } from './dto/create-order.dto.js';
+import { withIs } from '../../common/testing/supabase-is.js';
 
 jest.mock('../../config/supabase.config.js', () => ({
   createSupabaseAdminClient: jest.fn(),
@@ -89,46 +90,48 @@ describe('OrdersService order placement', () => {
       products: { ...products[index] },
     }));
 
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      rpc,
-      from: (table: string) => {
-        if (table === 'products')
-          return {
-            select: () => ({
-              in: () =>
-                Promise.resolve({
-                  data: products.map((p) => ({ ...p })),
-                  error: null,
-                }),
-            }),
-          };
-        if (table === 'cart_items')
-          return {
-            select: () => ({
-              eq: () => Promise.resolve({ data: cartRows, error: null }),
-            }),
-            delete: () => ({ eq: cartDelete }),
-          };
-        if (table === 'orders') {
-          const query = {
-            eq: () => query,
-            single: () =>
-              Promise.resolve({ data: { id: 'order-1' }, error: null }),
-          };
-          return {
-            insert: ordersInsert,
-            delete: () => ({ eq: ordersDelete }),
-            select: () => query,
-          };
-        }
-        if (table === 'order_items') return { insert: itemsInsert };
-        if (table === 'profiles')
-          return {
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
-          };
-        throw new Error(`Unexpected table ${table}`);
-      },
-    } as never);
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        rpc,
+        from: (table: string) => {
+          if (table === 'products')
+            return {
+              select: () => ({
+                in: () =>
+                  Promise.resolve({
+                    data: products.map((p) => ({ ...p })),
+                    error: null,
+                  }),
+              }),
+            };
+          if (table === 'cart_items')
+            return {
+              select: () => ({
+                eq: () => Promise.resolve({ data: cartRows, error: null }),
+              }),
+              delete: () => ({ eq: cartDelete }),
+            };
+          if (table === 'orders') {
+            const query = {
+              eq: () => query,
+              single: () =>
+                Promise.resolve({ data: { id: 'order-1' }, error: null }),
+            };
+            return {
+              insert: ordersInsert,
+              delete: () => ({ eq: ordersDelete }),
+              select: () => query,
+            };
+          }
+          if (table === 'order_items') return { insert: itemsInsert };
+          if (table === 'profiles')
+            return {
+              update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            };
+          throw new Error(`Unexpected table ${table}`);
+        },
+      } as never),
+    );
 
     const offers = {
       priceProducts: (rows: unknown[]) => Promise.resolve(rows),

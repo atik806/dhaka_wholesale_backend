@@ -39,39 +39,42 @@ export class CartService {
         'id, user_id, product_id, quantity, selected_size, selected_color, created_at, products(id, name, slug, price, images, category_id, stock, stock_quantity, inventory_mode, inventory_variants(size,color,stock_quantity), original_price, categories(name, slug))',
       )
       .eq('user_id', userId)
+      .is('products.archived_at', null)
       .order('created_at', { ascending: true });
 
     if (error)
       throw new InternalServerErrorException('An internal error occurred');
     const prices = await this.offers.prices();
-    return (data || []).map((item) => {
-      // PostgREST types embedded relations as an array; this FK is singular.
-      const product = item.products as unknown as
-        | ({
-            id: string;
-            price: number;
-            original_price?: number | null;
-          } & InventoryProduct)
-        | null;
-      const price = product ? prices.get(product.id) : undefined;
-      if (product && price !== undefined && price < product.price) {
-        product.original_price = Math.max(
-          product.original_price ?? 0,
-          product.price,
-        );
-        product.price = price;
-      }
-      if (product?.inventory_mode === 'variant') {
-        product.stock_quantity = variantStock(
-          product,
-          item.selected_size,
-          item.selected_color,
-        );
-        product.stock =
-          product.stock_quantity > 0 ? 'in-stock' : 'out-of-stock';
-      }
-      return item;
-    });
+    return (data || [])
+      .filter((item) => item.products)
+      .map((item) => {
+        // PostgREST types embedded relations as an array; this FK is singular.
+        const product = item.products as unknown as
+          | ({
+              id: string;
+              price: number;
+              original_price?: number | null;
+            } & InventoryProduct)
+          | null;
+        const price = product ? prices.get(product.id) : undefined;
+        if (product && price !== undefined && price < product.price) {
+          product.original_price = Math.max(
+            product.original_price ?? 0,
+            product.price,
+          );
+          product.price = price;
+        }
+        if (product?.inventory_mode === 'variant') {
+          product.stock_quantity = variantStock(
+            product,
+            item.selected_size,
+            item.selected_color,
+          );
+          product.stock =
+            product.stock_quantity > 0 ? 'in-stock' : 'out-of-stock';
+        }
+        return item;
+      });
   }
 
   async addItem(userId: string, dto: AddCartItemDto) {
@@ -81,6 +84,7 @@ export class CartService {
         'name, stock, stock_quantity, sizes, colors, inventory_mode, inventory_variants(size,color,stock_quantity)',
       )
       .eq('id', dto.product_id)
+      .is('archived_at', null)
       .single();
 
     if (!product) {
@@ -189,7 +193,10 @@ export class CartService {
         'name, stock, stock_quantity, sizes, colors, inventory_mode, inventory_variants(size,color,stock_quantity)',
       )
       .eq('id', existing.product_id)
+      .is('archived_at', null)
       .single();
+
+    if (!product) throw new NotFoundException('Product not found');
 
     const stockQty = variantStock(
       product,
@@ -283,7 +290,8 @@ export class CartService {
       .select(
         'id, name, stock, stock_quantity, sizes, colors, inventory_mode, inventory_variants(size,color,stock_quantity)',
       )
-      .in('id', productIds);
+      .in('id', productIds)
+      .is('archived_at', null);
 
     const stockById = new Map(
       (products ?? []).map((p) => [p.id, p] as [string, any]),

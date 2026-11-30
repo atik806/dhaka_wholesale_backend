@@ -90,7 +90,8 @@ export class CheckoutService {
       .select(
         'product_id, quantity, selected_size, selected_color, products(id, name, price, stock_quantity, stock, inventory_mode, inventory_variants(size,color,stock_quantity))',
       )
-      .eq('user_id', userId);
+      .eq('user_id', userId)
+      .is('products.archived_at', null);
 
     if (error) {
       throw new InternalServerErrorException('Failed to load cart');
@@ -156,7 +157,8 @@ export class CheckoutService {
       .select(
         'id, name, price, stock_quantity, stock, inventory_mode, inventory_variants(size,color,stock_quantity)',
       )
-      .in('id', productIds);
+      .in('id', productIds)
+      .is('archived_at', null);
 
     if (error) {
       throw new InternalServerErrorException('Failed to verify products');

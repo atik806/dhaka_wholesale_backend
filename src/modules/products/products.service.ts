@@ -2,7 +2,6 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
-  ConflictException,
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
@@ -87,7 +86,8 @@ export class ProductsService {
     const makeQuery = (filterPrice: boolean) => {
       let dbQuery = this.supabase
         .from('products')
-        .select(PRODUCT_LIST_SELECT, { count: 'exact' });
+        .select(PRODUCT_LIST_SELECT, { count: 'exact' })
+        .is('archived_at', null);
       if (resolvedCategoryIds?.length)
         dbQuery = dbQuery.in('category_id', resolvedCategoryIds);
       if (query.onSale) dbQuery = dbQuery.in('id', [...prices.keys()]);
@@ -206,6 +206,7 @@ export class ProductsService {
       .from('products')
       .select(PRODUCT_DETAIL_SELECT)
       .eq('slug', slug)
+      .is('archived_at', null)
       .single();
 
     if (error || !data) throw new NotFoundException('Product not found');
@@ -221,6 +222,7 @@ export class ProductsService {
       .from('products')
       .select(PRODUCT_LIST_SELECT)
       .eq('is_featured', true)
+      .is('archived_at', null)
       .order('rating', { ascending: false })
       .limit(8);
 
@@ -235,6 +237,7 @@ export class ProductsService {
       .select(PRODUCT_LIST_SELECT)
       .eq('category_id', categoryId)
       .neq('id', productId)
+      .is('archived_at', null)
       .order('rating', { ascending: false })
       .limit(limit);
 
@@ -249,6 +252,7 @@ export class ProductsService {
       .from('products')
       .select('id, category_id')
       .eq('slug', slug)
+      .is('archived_at', null)
       .single();
 
     if (error || !product) throw new NotFoundException('Product not found');
@@ -264,7 +268,8 @@ export class ProductsService {
         this.supabase
           .from('products')
           .select('id', { count: 'exact', head: true })
-          .eq('stock', stock),
+          .eq('stock', stock)
+          .is('archived_at', null),
       ),
     );
 
@@ -332,6 +337,7 @@ export class ProductsService {
           .from('products')
           .select('name')
           .eq('id', id)
+          .is('archived_at', null)
           .maybeSingle()
       : { data: null };
     if (dto.name && dto.name.trim() !== current?.name?.trim()) {
@@ -366,6 +372,7 @@ export class ProductsService {
         .from('products')
         .select('stock_quantity')
         .eq('id', id)
+        .is('archived_at', null)
         .single();
       const currentQty = Math.max(0, Math.floor(current?.stock_quantity ?? 0));
       delete updatedData.stock;
@@ -379,6 +386,7 @@ export class ProductsService {
       .from('products')
       .update(updatedData)
       .eq('id', id)
+      .is('archived_at', null)
       .select()
       .single();
 
@@ -389,26 +397,18 @@ export class ProductsService {
     return data;
   }
 
+  /** Remove the listing atomically while retaining order and stock history. */
   async remove(id: string) {
-    const { error } = await this.supabase
-      .from('products')
-      .delete()
-      .eq('id', id);
+    const { data, error } = await this.supabase.rpc('archive_product', {
+      p_id: id,
+    });
     if (error) {
-      // order_items.product_id is ON DELETE RESTRICT, so a product that
-      // has been ordered cannot be deleted. That's a conflict, not a
-      // missing row.
-      if (error.code === '23503') {
-        throw new ConflictException(
-          'Product cannot be deleted because it has been ordered',
-        );
-      }
-      this.logger.error(`Failed to delete product ${id}: ${error.message}`);
+      this.logger.error(`Failed to remove product ${id}: ${error.message}`);
       throw new InternalServerErrorException('Failed to delete product');
     }
-
+    if (!data) throw new NotFoundException('Product not found');
     this.invalidateProductCaches();
-    return { message: 'Product deleted successfully' };
+    return data;
   }
 
   private invalidateProductCaches(): void {

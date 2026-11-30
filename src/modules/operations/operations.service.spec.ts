@@ -55,4 +55,29 @@ describe('operations API responses', () => {
     ).rejects.toThrow('Insufficient permissions');
     expect(from).not.toHaveBeenCalled();
   });
+  it('excludes archived products from active inventory queries', async () => {
+    const is = jest.fn();
+    const builder: Record<string, unknown> = {};
+    for (const method of ['select', 'order', 'range'])
+      builder[method] = () => builder;
+    builder.is = (...args: unknown[]) => {
+      is(...args);
+      return builder;
+    };
+    builder.then = (resolve: (result: unknown) => unknown) =>
+      Promise.resolve(resolve({ data: [], error: null, count: 0 }));
+    jest.mocked(createSupabaseAdminClient).mockReturnValue({
+      rpc: async () => ({
+        data: { enabled: true, groups: ['inventory'] },
+        error: null,
+      }),
+      from: () => builder,
+    } as never);
+    await new OperationsService().list(
+      'inventory',
+      { page: 1, limit: 25 },
+      'inventory-user',
+    );
+    expect(is).toHaveBeenCalledWith('archived_at', null);
+  });
 });

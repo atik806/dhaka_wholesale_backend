@@ -1,4 +1,8 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { AddWishlistDto, MergeWishlistDto } from './dto/wishlist.dto.js';
 import { createSupabaseAdminClient } from '../../config/supabase.config.js';
 import { OffersService } from '../offers/offers.service.js';
@@ -16,20 +20,35 @@ export class WishlistService {
         'id, user_id, product_id, created_at, products(id, name, slug, price, images, category_id, stock, original_price, rating, review_count, is_new, categories(name, slug))',
       )
       .eq('user_id', userId)
+      .is('products.archived_at', null)
       .order('created_at', { ascending: false });
 
     if (error)
       throw new InternalServerErrorException('An internal error occurred');
     const prices = await this.offers.prices();
-    return (data || []).map((item) => ({
-      ...item,
-      products: item.products
-        ? applySalePrice(item.products as unknown as PricedProduct, prices)
-        : null,
-    }));
+    return (data || [])
+      .filter((item) => item.products)
+      .map((item) => ({
+        ...item,
+        products: applySalePrice(
+          item.products as unknown as PricedProduct,
+          prices,
+        ),
+      }));
   }
 
   async addItem(userId: string, dto: AddWishlistDto) {
+    const { data: product, error: productError } = await this.supabase
+      .from('products')
+      .select('id')
+      .eq('id', dto.product_id)
+      .is('archived_at', null)
+      .maybeSingle();
+
+    if (productError)
+      throw new InternalServerErrorException('An internal error occurred');
+    if (!product) throw new NotFoundException('Product not found');
+
     const { data: existing } = await this.supabase
       .from('wishlists')
       .select('id')
@@ -99,18 +118,33 @@ export class WishlistService {
 
     const newIds = uniqueIds.filter((id) => !existingSet.has(id));
 
+    let addedCount = 0;
     if (newIds.length > 0) {
-      const { error } = await this.supabase
-        .from('wishlists')
-        .insert(newIds.map((product_id) => ({ user_id: userId, product_id })));
-      if (error)
+      const { data: activeProducts, error: activeError } = await this.supabase
+        .from('products')
+        .select('id')
+        .in('id', newIds)
+        .is('archived_at', null);
+      if (activeError)
         throw new InternalServerErrorException('An internal error occurred');
+
+      const activeIds = (activeProducts ?? []).map((row) => row.id);
+      if (activeIds.length > 0) {
+        const { error } = await this.supabase
+          .from('wishlists')
+          .insert(
+            activeIds.map((product_id) => ({ user_id: userId, product_id })),
+          );
+        if (error)
+          throw new InternalServerErrorException('An internal error occurred');
+        addedCount = activeIds.length;
+      }
     }
 
     const items = await this.findByUser(userId);
     return {
       items,
-      added_count: newIds.length,
+      added_count: addedCount,
       total: items.length,
     };
   }
