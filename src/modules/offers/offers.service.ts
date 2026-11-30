@@ -54,7 +54,8 @@ export class OffersService {
       .in(
         'id',
         sale.products.map((item) => item.product_id),
-      );
+      )
+      .is('archived_at', null);
     if (error)
       throw new InternalServerErrorException('Failed to verify sale products');
     const products = new Map(

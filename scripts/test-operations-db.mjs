@@ -606,6 +606,41 @@ test('admin operations migrations and transactional workflows', async (t) => {
         await db.exec('RESET ROLE');
       },
     );
+    await t.test('removal preserves sales and inventory history, clears saved lists and blocks new purchases', async () => {
+      await db.query('INSERT INTO cart_items(user_id,product_id,quantity) VALUES($1,$2,1)', [customer, product]);
+      await db.query('INSERT INTO wishlists(user_id,product_id) VALUES($1,$2)', [customer, product]);
+      const ordersBefore = await value('SELECT count(*) FROM order_items WHERE product_id=$1', [product]);
+      const stockBefore = await value('SELECT count(*) FROM stock_movements WHERE product_id=$1', [product]);
+      const variantsBefore = await value('SELECT count(*) FROM inventory_variants WHERE product_id=$1', [product]);
+      await assert.rejects(db.query('DELETE FROM products WHERE id=$1', [product]), /foreign key/);
+      const removed = await value('SELECT archive_product($1)', [product]);
+      assert.equal(removed.archived, true);
+      assert.equal(await value('SELECT count(*) FROM order_items WHERE product_id=$1', [product]), ordersBefore);
+      assert.equal(await value('SELECT count(*) FROM stock_movements WHERE product_id=$1', [product]), stockBefore);
+      assert.equal(await value('SELECT count(*) FROM inventory_variants WHERE product_id=$1', [product]), variantsBefore);
+      assert.equal(await value('SELECT count(*) FROM cart_items WHERE product_id=$1', [product]), 0);
+      assert.equal(await value('SELECT count(*) FROM wishlists WHERE product_id=$1', [product]), 0);
+      assert.equal(await value('SELECT product_count FROM categories WHERE id=$1', [category]), 0);
+      await assert.rejects(place(1), /unavailable/);
+      await assert.rejects(db.query('INSERT INTO cart_items(user_id,product_id,quantity) VALUES($1,$2,1)', [customer, product]), /unavailable/);
+      assert.equal(await value('SELECT archive_product($1)', [product]), null);
+      for (const role of ['anon', 'authenticated']) {
+        await db.exec('SET ROLE ' + role);
+        assert.equal(await value('SELECT count(id) FROM products WHERE id=$1', [product]), 0);
+        await assert.rejects(db.query('SELECT archive_product($1)', [product]), /permission denied/);
+        await db.exec('RESET ROLE');
+      }
+    });
+    await t.test('a cleanup failure rolls back product removal and keeps the cart', async () => {
+      const other = randomUUID();
+      await db.query("INSERT INTO products(id,name,slug,description,price,category_id,stock_quantity) VALUES($1,'Rollback test','rollback-test','Test',100,$2,1)", [other, category]);
+      await db.query('INSERT INTO cart_items(user_id,product_id,quantity) VALUES($1,$2,1)', [customer, other]);
+      await db.exec("CREATE FUNCTION fail_archive_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Simulated cleanup failure'; END; $$; CREATE TRIGGER fail_archive_cleanup BEFORE DELETE ON cart_items FOR EACH ROW EXECUTE FUNCTION fail_archive_cleanup();");
+      await assert.rejects(db.query('SELECT archive_product($1)', [other]), /Simulated cleanup failure/);
+      assert.equal(await value('SELECT archived_at FROM products WHERE id=$1', [other]), null);
+      assert.equal(await value('SELECT count(*) FROM cart_items WHERE product_id=$1', [other]), 1);
+      await db.exec('DROP TRIGGER fail_archive_cleanup ON cart_items; DROP FUNCTION fail_archive_cleanup();');
+    });
   } finally {
     await db.close();
   }

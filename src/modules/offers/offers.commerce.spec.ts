@@ -10,6 +10,7 @@ import type { FlashSale } from './offer-pricing.js';
 import { calculatePromotions } from './promotions-pricing.js';
 import { PromotionsService } from './promotions.service.js';
 import type { ComboDeal, Coupon } from './promotions-pricing.js';
+import { withIs } from '../../common/testing/supabase-is.js';
 
 jest.mock('../../config/supabase.config.js', () => ({
   createSupabaseAdminClient: jest.fn(),
@@ -61,93 +62,95 @@ describe('One server price across cart, quote, and order creation', () => {
       ends_at: new Date(end).toISOString(),
       products: [{ product_id: id, price: 80 }],
     };
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      // place_order() inserts the order and its items in one transaction.
-      rpc: (
-        _name: string,
-        args: {
-          p_order: Record<string, unknown>;
-          p_items: { price: number }[];
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        // place_order() inserts the order and its items in one transaction.
+        rpc: (
+          _name: string,
+          args: {
+            p_order: Record<string, unknown>;
+            p_items: { price: number }[];
+          },
+        ) => {
+          savedOrder = args.p_order;
+          savedItems = args.p_items;
+          return Promise.resolve({
+            data: { order_id: 'order', replayed: false },
+            error: null,
+          });
         },
-      ) => {
-        savedOrder = args.p_order;
-        savedItems = args.p_items;
-        return Promise.resolve({
-          data: { order_id: 'order', replayed: false },
-          error: null,
-        });
-      },
-      from: (table: string) => {
-        if (table === 'site_settings')
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({
-                  data: { value: sale },
+        from: (table: string) => {
+          if (table === 'site_settings')
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { value: sale },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          if (table === 'products')
+            return {
+              select: () => ({
+                in: async (_key, ids: string[]) => ({
+                  data: ids.map((productId) => ({ ...product, id: productId })),
                   error: null,
                 }),
               }),
-            }),
-          };
-        if (table === 'products')
-          return {
-            select: () => ({
-              in: async (_key, ids: string[]) => ({
-                data: ids.map((productId) => ({ ...product, id: productId })),
+            };
+          if (table === 'cart_items') {
+            const result = () => ({
+              data: [
+                {
+                  id: 'cart-row',
+                  product_id: id,
+                  quantity: 2,
+                  products: { ...product },
+                },
+              ],
+              error: null,
+            });
+            return {
+              select: () => ({
+                eq: () => ({
+                  then: (resolve) => Promise.resolve(resolve(result())),
+                  order: async () => result(),
+                }),
+              }),
+              delete: () => ({ eq: async () => ({ error: null }) }),
+            };
+          }
+          if (table === 'orders') {
+            const query = {
+              eq: () => query,
+              single: async () => ({
+                data: { id: 'order', ...savedOrder },
                 error: null,
               }),
-            }),
-          };
-        if (table === 'cart_items') {
-          const result = () => ({
-            data: [
-              {
-                id: 'cart-row',
-                product_id: id,
-                quantity: 2,
-                products: { ...product },
+            };
+            return {
+              insert: (value) => {
+                savedOrder = value;
+                return { select: () => query };
               },
-            ],
-            error: null,
-          });
-          return {
-            select: () => ({
-              eq: () => ({
-                then: (resolve) => Promise.resolve(resolve(result())),
-                order: async () => result(),
-              }),
-            }),
-            delete: () => ({ eq: async () => ({ error: null }) }),
-          };
-        }
-        if (table === 'orders') {
-          const query = {
-            eq: () => query,
-            single: async () => ({
-              data: { id: 'order', ...savedOrder },
-              error: null,
-            }),
-          };
-          return {
-            insert: (value) => {
-              savedOrder = value;
-              return { select: () => query };
-            },
-            select: () => query,
-          };
-        }
-        if (table === 'order_items')
-          return {
-            insert: async (value) => {
-              savedItems = value;
-              return { error: null };
-            },
-          };
-        if (table === 'profiles')
-          return { update: () => ({ eq: async () => ({ error: null }) }) };
-        throw new Error(`Unexpected table ${table}`);
-      },
-    } as never);
+              select: () => query,
+            };
+          }
+          if (table === 'order_items')
+            return {
+              insert: async (value) => {
+                savedItems = value;
+                return { error: null };
+              },
+            };
+          if (table === 'profiles')
+            return { update: () => ({ eq: async () => ({ error: null }) }) };
+          throw new Error(`Unexpected table ${table}`);
+        },
+      } as never),
+    );
     const offers = new OffersService({
       deleteByPrefix: jest.fn(),
     } as unknown as CacheStore);

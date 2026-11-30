@@ -158,7 +158,8 @@ export class PromotionsService {
       .in(
         'id',
         combo.products.map((item) => item.product_id),
-      );
+      )
+      .is('archived_at', null);
     if (error)
       throw new InternalServerErrorException('Failed to verify combo products');
     const products = new Map(

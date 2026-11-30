@@ -6,6 +6,7 @@ import { OffersService } from './offers.service.js';
 import { CacheStore } from '../../common/cache/cache-store.js';
 import { createSupabaseAdminClient } from '../../config/supabase.config.js';
 import type { FlashSale } from './offer-pricing.js';
+import { withIs } from '../../common/testing/supabase-is.js';
 
 jest.mock('../../config/supabase.config.js', () => ({
   createSupabaseAdminClient: jest.fn(),
@@ -30,17 +31,19 @@ describe('Saving a flash sale', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      from: jest.fn((table) =>
-        table === 'products'
-          ? { select: () => ({ in: verify }) }
-          : {
-              select: () => ({ eq: () => ({ maybeSingle: read }) }),
-              upsert,
-              update,
-            },
-      ),
-    } as never);
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        from: jest.fn((table) =>
+          table === 'products'
+            ? { select: () => ({ in: verify }) }
+            : {
+                select: () => ({ eq: () => ({ maybeSingle: read }) }),
+                upsert,
+                update,
+              },
+        ),
+      } as never),
+    );
     verify.mockResolvedValue({
       data: [{ id: sale.products[0].product_id, name: 'Helmet', price: 100 }],
       error: null,

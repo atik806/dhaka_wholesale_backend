@@ -4,6 +4,7 @@ import { CategoriesService } from '../categories/categories.service.js';
 import { CacheStore } from '../../common/cache/cache-store.js';
 import { createSupabaseAdminClient } from '../../config/supabase.config.js';
 import { QueryProductsSchema } from './dto/query-products.dto.js';
+import { withIs } from '../../common/testing/supabase-is.js';
 
 jest.mock('../../config/supabase.config.js', () => ({
   createSupabaseAdminClient: jest.fn(),
@@ -36,59 +37,61 @@ describe('Sale catalog filters and pagination', () => {
         .filter((_, index) => index % 3 === 0)
         .map((row, index) => [row.id, 10 + index]),
     );
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      from: () => {
-        let selected = rows.slice();
-        let range = [0, rows.length - 1];
-        const order: [string, boolean][] = [];
-        const query = {
-          select: () => query,
-          in: (key: string, values: unknown[]) => {
-            selected = selected.filter((row) => values.includes(row[key]));
-            return query;
-          },
-          not: (_key: string, _operator: string, value: string) => {
-            const ids = value.slice(1, -1).split(',');
-            selected = selected.filter((row) => !ids.includes(row.id));
-            return query;
-          },
-          gte: (key: string, value: number) => {
-            selected = selected.filter((row) => row[key] >= value);
-            return query;
-          },
-          lte: (key: string, value: number) => {
-            selected = selected.filter((row) => row[key] <= value);
-            return query;
-          },
-          order: (key: string, options: { ascending: boolean }) => {
-            order.push([key, options.ascending]);
-            return query;
-          },
-          range: (start: number, end: number) => {
-            range = [start, end];
-            return query;
-          },
-          then: (resolve: (value: unknown) => unknown) => {
-            selected.sort((a, b) => {
-              for (const [key, asc] of order) {
-                const comparison =
-                  a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0;
-                if (comparison) return asc ? comparison : -comparison;
-              }
-              return 0;
-            });
-            return Promise.resolve(
-              resolve({
-                data: selected.slice(range[0], range[1] + 1),
-                count: selected.length,
-                error: null,
-              }),
-            );
-          },
-        };
-        return query;
-      },
-    } as never);
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        from: () => {
+          let selected = rows.slice();
+          let range = [0, rows.length - 1];
+          const order: [string, boolean][] = [];
+          const query = {
+            select: () => query,
+            in: (key: string, values: unknown[]) => {
+              selected = selected.filter((row) => values.includes(row[key]));
+              return query;
+            },
+            not: (_key: string, _operator: string, value: string) => {
+              const ids = value.slice(1, -1).split(',');
+              selected = selected.filter((row) => !ids.includes(row.id));
+              return query;
+            },
+            gte: (key: string, value: number) => {
+              selected = selected.filter((row) => row[key] >= value);
+              return query;
+            },
+            lte: (key: string, value: number) => {
+              selected = selected.filter((row) => row[key] <= value);
+              return query;
+            },
+            order: (key: string, options: { ascending: boolean }) => {
+              order.push([key, options.ascending]);
+              return query;
+            },
+            range: (start: number, end: number) => {
+              range = [start, end];
+              return query;
+            },
+            then: (resolve: (value: unknown) => unknown) => {
+              selected.sort((a, b) => {
+                for (const [key, asc] of order) {
+                  const comparison =
+                    a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0;
+                  if (comparison) return asc ? comparison : -comparison;
+                }
+                return 0;
+              });
+              return Promise.resolve(
+                resolve({
+                  data: selected.slice(range[0], range[1] + 1),
+                  count: selected.length,
+                  error: null,
+                }),
+              );
+            },
+          };
+          return query;
+        },
+      } as never),
+    );
     service = new ProductsService(
       {} as CategoriesService,
       {} as CacheStore,

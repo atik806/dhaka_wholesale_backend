@@ -21,6 +21,7 @@ export class CategoriesService {
     const { data, error } = await this.supabase
       .from('categories')
       .select('*, products(count)')
+      .is('products.archived_at', null)
       .order('name');
 
     if (error)
@@ -59,6 +60,7 @@ export class CategoriesService {
     const { data, error } = await this.supabase
       .from('categories')
       .select('*, products(count)')
+      .is('products.archived_at', null)
       .eq('slug', slug)
       .single();
 

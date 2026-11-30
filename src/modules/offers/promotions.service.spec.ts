@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { createSupabaseAdminClient } from '../../config/supabase.config.js';
 import { PromotionsService } from './promotions.service.js';
 import type { ComboDeal, Coupon } from './promotions-pricing.js';
+import { withIs } from '../../common/testing/supabase-is.js';
 
 jest.mock('../../config/supabase.config.js', () => ({
   createSupabaseAdminClient: jest.fn(),
@@ -40,49 +41,51 @@ describe('Combo and coupon persistence', () => {
   beforeEach(() => {
     rows = new Map();
     jest.spyOn(Date, 'now').mockReturnValue(Date.parse(combo.starts_at));
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      from: (table: string) => {
-        if (table === 'products')
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        from: (table: string) => {
+          if (table === 'products')
+            return {
+              select: () => ({
+                in: async (_key, ids: string[]) => ({
+                  data: ids
+                    .filter((id) => id === a || id === b)
+                    .map((id) => ({ id, price: 100 })),
+                  error: null,
+                }),
+              }),
+            };
+          if (table !== 'site_settings')
+            throw new Error(`Unexpected table ${table}`);
           return {
             select: () => ({
-              in: async (_key, ids: string[]) => ({
-                data: ids
-                  .filter((id) => id === a || id === b)
-                  .map((id) => ({ id, price: 100 })),
+              like: async (_key, pattern: string) => ({
+                data: [...rows]
+                  .filter(([key]) => key.startsWith(pattern.slice(0, -1)))
+                  .map(([, value]) => ({ value })),
                 error: null,
               }),
-            }),
-          };
-        if (table !== 'site_settings')
-          throw new Error(`Unexpected table ${table}`);
-        return {
-          select: () => ({
-            like: async (_key, pattern: string) => ({
-              data: [...rows]
-                .filter(([key]) => key.startsWith(pattern.slice(0, -1)))
-                .map(([, value]) => ({ value })),
-              error: null,
-            }),
-            eq: (_key, key: string) => ({
-              maybeSingle: async () => ({
-                data: rows.has(key) ? { value: rows.get(key) } : null,
-                error: null,
+              eq: (_key, key: string) => ({
+                maybeSingle: async () => ({
+                  data: rows.has(key) ? { value: rows.get(key) } : null,
+                  error: null,
+                }),
               }),
             }),
-          }),
-          upsert: async ({ key, value }) => {
-            rows.set(key, structuredClone(value));
-            return { error: null };
-          },
-          delete: () => ({
-            eq: async (_key, key: string) => {
-              rows.delete(key);
+            upsert: async ({ key, value }) => {
+              rows.set(key, structuredClone(value));
               return { error: null };
             },
-          }),
-        };
-      },
-    } as never);
+            delete: () => ({
+              eq: async (_key, key: string) => {
+                rows.delete(key);
+                return { error: null };
+              },
+            }),
+          };
+        },
+      } as never),
+    );
     service = new PromotionsService();
   });
   afterEach(() => jest.restoreAllMocks());

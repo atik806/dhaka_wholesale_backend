@@ -1,3 +1,4 @@
+import { withIs } from '../../common/testing/supabase-is.js';
 import { InternalServerErrorException } from '@nestjs/common';
 import { CategoriesService } from './categories.service.js';
 import { CacheStore } from '../../common/cache/cache-store.js';
@@ -15,7 +16,9 @@ describe('Category product counts', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({ from } as never);
+    jest
+      .mocked(createSupabaseAdminClient)
+      .mockReturnValue(withIs({ from }) as never);
     service = new CategoriesService({} as CacheStore);
   });
 

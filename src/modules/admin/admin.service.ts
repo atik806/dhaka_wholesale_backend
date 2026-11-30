@@ -66,7 +66,8 @@ export class AdminService {
     ] = await Promise.all([
       this.supabase
         .from('products')
-        .select('id', { count: 'exact', head: true }),
+        .select('id', { count: 'exact', head: true })
+        .is('archived_at', null),
       this.supabase.from('orders').select('id', { count: 'exact', head: true }),
       this.supabase
         .from('profiles')
@@ -84,6 +85,7 @@ export class AdminService {
         .from('products')
         .select('id, name, price, stock, images')
         .in('stock', ['low-stock', 'out-of-stock'])
+        .is('archived_at', null)
         .limit(5),
       this.supabase
         .from('orders')

@@ -283,12 +283,16 @@ export class OrdersService {
       .select(
         '*, products(id, name, price, images, stock_quantity, stock, sizes, colors)',
       )
-      .eq('user_id', userId);
+      .eq('user_id', userId)
+      .is('products.archived_at', null);
 
     if (cartError)
       throw new InternalServerErrorException('Failed to verify products');
     if (!cartItems || cartItems.length === 0) {
       throw new BadRequestException('Cart is empty');
+    }
+    if (cartItems.some((item) => !item.products)) {
+      throw new BadRequestException('One or more products are invalid');
     }
 
     const prices = await this.offers.prices();
@@ -423,7 +427,8 @@ export class OrdersService {
     const { data: products, error: prodError } = await this.supabase
       .from('products')
       .select('id, name, price, images, stock_quantity, stock, sizes, colors')
-      .in('id', productIds);
+      .in('id', productIds)
+      .is('archived_at', null);
 
     if (prodError)
       throw new InternalServerErrorException('Failed to verify products');
