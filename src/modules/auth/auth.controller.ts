@@ -212,6 +212,6 @@ export class AuthController {
     @Body(new ZodValidationPipe(SyncProfileSchema))
     dto: { name: string; email: string },
   ) {
-    return this.authService.syncOAuthProfile(user.id, dto.name, dto.email);
+    return this.authService.syncOAuthProfile(user.id, dto.name, user.email);
   }
 }

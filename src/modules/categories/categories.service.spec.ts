@@ -67,4 +67,16 @@ describe('Category product counts', () => {
       InternalServerErrorException,
     );
   });
+
+  it('uses the current direct product count on the category detail endpoint', async () => {
+    const single = jest.fn().mockResolvedValue({
+      data: { id: 'category', product_count: 99, products: [{ count: 1 }] },
+      error: null,
+    });
+    const eq = jest.fn(() => ({ single }));
+    select.mockReturnValueOnce({ eq } as never);
+    const category = await service.findBySlug('bracelet');
+    expect(category.product_count).toBe(1);
+    expect(category).not.toHaveProperty('products');
+  });
 });

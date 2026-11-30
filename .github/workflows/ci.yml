@@ -20,6 +20,12 @@ jobs:
 
       - run: npm ci
 
+      - run: npm test -- --runInBand
+
+      - run: npm run test:db
+
+      - run: npm run test:images
+
       - run: npx tsc --noEmit
 
       - run: npm run lint

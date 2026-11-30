@@ -32,7 +32,7 @@ export class UploadService {
   ): Promise<string> {
     const fileExt = file.originalname.split('.').pop()?.toLowerCase() || '';
     if (!ALLOWED_EXTENSIONS.has(fileExt)) {
-      throw new InternalServerErrorException(
+      throw new BadRequestException(
         `Invalid file extension: .${fileExt}. Allowed: ${[...ALLOWED_EXTENSIONS].join(', ')}`,
       );
     }
