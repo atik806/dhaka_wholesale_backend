@@ -55,6 +55,7 @@ export class ReviewsService {
       .from('products')
       .select('id')
       .eq('id', productId)
+      .is('archived_at', null)
       .maybeSingle();
 
     if (!product) throw new NotFoundException('Product not found');

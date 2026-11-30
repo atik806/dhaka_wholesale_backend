@@ -81,6 +81,7 @@ export class CartService {
         'name, stock, stock_quantity, sizes, colors, inventory_mode, inventory_variants(size,color,stock_quantity)',
       )
       .eq('id', dto.product_id)
+      .is('archived_at', null)
       .single();
 
     if (!product) {
@@ -283,7 +284,8 @@ export class CartService {
       .select(
         'id, name, stock, stock_quantity, sizes, colors, inventory_mode, inventory_variants(size,color,stock_quantity)',
       )
-      .in('id', productIds);
+      .in('id', productIds)
+      .is('archived_at', null);
 
     const stockById = new Map(
       (products ?? []).map((p) => [p.id, p] as [string, any]),

@@ -12,6 +12,7 @@ import { createSupabaseAdminClient } from '../../config/supabase.config.js';
 import { calculatePromotions } from '../offers/promotions-pricing.js';
 import type { OffersService } from '../offers/offers.service.js';
 import type { PromotionsService } from '../offers/promotions.service.js';
+import { withIs } from '../../common/testing/supabase-is.js';
 
 jest.mock('../../config/supabase.config.js', () => ({
   createSupabaseAdminClient: jest.fn(),
@@ -227,37 +228,39 @@ describe('variant checks before anything is stored', () => {
       return chain;
     });
 
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      rpc,
-      from: (table: string) => {
-        if (table === 'products') {
-          const single = () =>
-            Promise.resolve({ data: { ...variantProduct }, error: null });
-          return {
-            select: () => ({
-              in: () =>
-                Promise.resolve({ data: [variantProduct], error: null }),
-              eq: () => ({ single }),
-            }),
-          };
-        }
-        if (table === 'cart_items') {
-          const chain: Record<string, unknown> = {};
-          for (const method of ['eq', 'is', 'order'])
-            chain[method] = () => chain;
-          chain.maybeSingle = () =>
-            Promise.resolve({ data: existingCartRow, error: null });
-          chain.then = (resolve: (value: unknown) => unknown) =>
-            Promise.resolve(resolve({ data: [], error: null }));
-          return {
-            select: () => chain,
-            insert: cartInsert,
-            update: cartUpdate,
-          };
-        }
-        throw new Error(`Unexpected table ${table}`);
-      },
-    } as never);
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        rpc,
+        from: (table: string) => {
+          if (table === 'products') {
+            const single = () =>
+              Promise.resolve({ data: { ...variantProduct }, error: null });
+            return {
+              select: () => ({
+                in: () =>
+                  Promise.resolve({ data: [variantProduct], error: null }),
+                eq: () => ({ single }),
+              }),
+            };
+          }
+          if (table === 'cart_items') {
+            const chain: Record<string, unknown> = {};
+            for (const method of ['eq', 'is', 'order'])
+              chain[method] = () => chain;
+            chain.maybeSingle = () =>
+              Promise.resolve({ data: existingCartRow, error: null });
+            chain.then = (resolve: (value: unknown) => unknown) =>
+              Promise.resolve(resolve({ data: [], error: null }));
+            return {
+              select: () => chain,
+              insert: cartInsert,
+              update: cartUpdate,
+            };
+          }
+          throw new Error(`Unexpected table ${table}`);
+        },
+      } as never),
+    );
   });
 
   it('rejects an invented size at checkout without placing the order', async () => {

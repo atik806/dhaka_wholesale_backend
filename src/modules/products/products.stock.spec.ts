@@ -3,6 +3,7 @@ import { createSupabaseAdminClient } from '../../config/supabase.config.js';
 import type { CategoriesService } from '../categories/categories.service.js';
 import type { CacheStore } from '../../common/cache/cache-store.js';
 import type { OffersService } from '../offers/offers.service.js';
+import { withIs } from '../../common/testing/supabase-is.js';
 
 jest.mock('../../config/supabase.config.js', () => ({
   createSupabaseAdminClient: jest.fn(),
@@ -26,17 +27,19 @@ describe('product stock updates', () => {
       };
       return chain;
     });
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      from: () => {
-        const read = {
-          eq: () => read,
-          neq: () => read,
-          maybeSingle: () => Promise.resolve({ data: null, error: null }),
-          single: () => Promise.resolve({ data: { ...stored }, error: null }),
-        };
-        return { select: () => read, update };
-      },
-    } as never);
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        from: () => {
+          const read = {
+            eq: () => read,
+            neq: () => read,
+            maybeSingle: () => Promise.resolve({ data: null, error: null }),
+            single: () => Promise.resolve({ data: { ...stored }, error: null }),
+          };
+          return { select: () => read, update };
+        },
+      } as never),
+    );
     service = new ProductsService(
       {} as CategoriesService,
       { deleteByPrefix: jest.fn() } as unknown as CacheStore,
@@ -82,26 +85,28 @@ describe('product slug on save', () => {
       };
       return chain;
     });
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      from: () => {
-        const read = {
-          eq: (column: string) => {
-            // The slug-collision lookup filters by slug; the current-row
-            // lookup filters by id.
-            read.byId = column === 'id';
-            return read;
-          },
-          neq: () => read,
-          byId: false,
-          maybeSingle: () =>
-            Promise.resolve({
-              data: read.byId ? { name: 'Crystal Flower Brooch' } : null,
-              error: null,
-            }),
-        };
-        return { select: () => read, update };
-      },
-    } as never);
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        from: () => {
+          const read = {
+            eq: (column: string) => {
+              // The slug-collision lookup filters by slug; the current-row
+              // lookup filters by id.
+              read.byId = column === 'id';
+              return read;
+            },
+            neq: () => read,
+            byId: false,
+            maybeSingle: () =>
+              Promise.resolve({
+                data: read.byId ? { name: 'Crystal Flower Brooch' } : null,
+                error: null,
+              }),
+          };
+          return { select: () => read, update };
+        },
+      } as never),
+    );
     service = new ProductsService(
       {} as CategoriesService,
       { deleteByPrefix: jest.fn() } as unknown as CacheStore,
@@ -128,17 +133,19 @@ describe('product stock stats', () => {
     error: { message: string } | null = null,
   ) {
     const selects: [string, unknown][] = [];
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      from: () => ({
-        select: (columns: string, options: unknown) => {
-          selects.push([columns, options]);
-          return {
-            eq: (_column: string, stock: string) =>
-              Promise.resolve({ count: counts[stock] ?? 0, error }),
-          };
-        },
-      }),
-    } as never);
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        from: () => ({
+          select: (columns: string, options: unknown) => {
+            selects.push([columns, options]);
+            return {
+              eq: (_column: string, stock: string) =>
+                Promise.resolve({ count: counts[stock] ?? 0, error }),
+            };
+          },
+        }),
+      } as never),
+    );
     const service = new ProductsService(
       {} as CategoriesService,
       { deleteByPrefix: jest.fn() } as unknown as CacheStore,

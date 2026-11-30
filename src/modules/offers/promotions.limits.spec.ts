@@ -4,6 +4,7 @@ import { CouponSchema, type Coupon } from './promotions-pricing.js';
 import { OrdersService } from '../orders/orders.service.js';
 import { createSupabaseAdminClient } from '../../config/supabase.config.js';
 import type { OffersService } from './offers.service.js';
+import { withIs } from '../../common/testing/supabase-is.js';
 
 jest.mock('../../config/supabase.config.js', () => ({
   createSupabaseAdminClient: jest.fn(),
@@ -108,7 +109,9 @@ function mockSupabase(options: {
     };
     return chain;
   };
-  jest.mocked(createSupabaseAdminClient).mockReturnValue({ from } as never);
+  jest
+    .mocked(createSupabaseAdminClient)
+    .mockReturnValue(withIs({ from } as never));
   return writes;
 }
 
@@ -230,27 +233,29 @@ describe('coupon limits at order placement', () => {
         error: { message: 'coupon_limit_reached' },
       }),
     );
-    jest.mocked(createSupabaseAdminClient).mockReturnValue({
-      rpc,
-      from: () => ({
-        select: () => ({
-          in: () =>
-            Promise.resolve({
-              data: [
-                {
-                  id: lines[0].product_id,
-                  name: 'Helmet',
-                  price: 200,
-                  images: [],
-                  stock: 'in-stock',
-                  stock_quantity: 5,
-                },
-              ],
-              error: null,
-            }),
+    jest.mocked(createSupabaseAdminClient).mockReturnValue(
+      withIs({
+        rpc,
+        from: () => ({
+          select: () => ({
+            in: () =>
+              Promise.resolve({
+                data: [
+                  {
+                    id: lines[0].product_id,
+                    name: 'Helmet',
+                    price: 200,
+                    images: [],
+                    stock: 'in-stock',
+                    stock_quantity: 5,
+                  },
+                ],
+                error: null,
+              }),
+          }),
         }),
-      }),
-    } as never);
+      } as never),
+    );
     const promotions = {
       apply: () =>
         Promise.resolve({

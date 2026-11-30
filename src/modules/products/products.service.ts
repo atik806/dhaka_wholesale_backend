@@ -2,7 +2,6 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
-  ConflictException,
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
@@ -87,7 +86,8 @@ export class ProductsService {
     const makeQuery = (filterPrice: boolean) => {
       let dbQuery = this.supabase
         .from('products')
-        .select(PRODUCT_LIST_SELECT, { count: 'exact' });
+        .select(PRODUCT_LIST_SELECT, { count: 'exact' })
+        .is('archived_at', null);
       if (resolvedCategoryIds?.length)
         dbQuery = dbQuery.in('category_id', resolvedCategoryIds);
       if (query.onSale) dbQuery = dbQuery.in('id', [...prices.keys()]);
@@ -206,6 +206,7 @@ export class ProductsService {
       .from('products')
       .select(PRODUCT_DETAIL_SELECT)
       .eq('slug', slug)
+      .is('archived_at', null)
       .single();
 
     if (error || !data) throw new NotFoundException('Product not found');
@@ -221,6 +222,7 @@ export class ProductsService {
       .from('products')
       .select(PRODUCT_LIST_SELECT)
       .eq('is_featured', true)
+      .is('archived_at', null)
       .order('rating', { ascending: false })
       .limit(8);
 
@@ -235,6 +237,7 @@ export class ProductsService {
       .select(PRODUCT_LIST_SELECT)
       .eq('category_id', categoryId)
       .neq('id', productId)
+      .is('archived_at', null)
       .order('rating', { ascending: false })
       .limit(limit);
 
@@ -249,6 +252,7 @@ export class ProductsService {
       .from('products')
       .select('id, category_id')
       .eq('slug', slug)
+      .is('archived_at', null)
       .single();
 
     if (error || !product) throw new NotFoundException('Product not found');
@@ -264,7 +268,8 @@ export class ProductsService {
         this.supabase
           .from('products')
           .select('id', { count: 'exact', head: true })
-          .eq('stock', stock),
+          .eq('stock', stock)
+          .is('archived_at', null),
       ),
     );
 
@@ -389,26 +394,97 @@ export class ProductsService {
     return data;
   }
 
+  /**
+   * Delete a product, or archive it when it can't be deleted.
+   *
+   * order_items, stock_movements and inventory_variants reference products
+   * (RESTRICT), so a product that was ever sold or had its stock adjusted
+   * can't be removed without destroying order and stock history. Those are
+   * archived instead: hidden from the shop, carts and checkout, kept for
+   * orders. Customers' cart rows never block removal; they are cleared.
+   */
   async remove(id: string) {
+    const { data: product, error: findError } = await this.supabase
+      .from('products')
+      .select('id, name')
+      .eq('id', id)
+      .is('archived_at', null)
+      .maybeSingle();
+    if (findError) {
+      this.logger.error(`Product lookup failed ${id}: ${findError.message}`);
+      throw new InternalServerErrorException('Failed to delete product');
+    }
+    if (!product) throw new NotFoundException('Product not found');
+
+    const [orders, movements] = await Promise.all([
+      this.supabase
+        .from('order_items')
+        .select('id', { count: 'exact', head: true })
+        .eq('product_id', id),
+      // Every product gets an 'opening_balance' movement when it is created
+      // (ledger_product_change trigger); only later movements are history.
+      this.supabase
+        .from('stock_movements')
+        .select('id', { count: 'exact', head: true })
+        .eq('product_id', id)
+        .neq('reason', 'opening_balance'),
+    ]);
+    if (orders.error || movements.error) {
+      this.logger.error(
+        `Product history check failed ${id}: ${(orders.error ?? movements.error)?.message}`,
+      );
+      throw new InternalServerErrorException('Failed to delete product');
+    }
+
+    const { error: cartError } = await this.supabase
+      .from('cart_items')
+      .delete()
+      .eq('product_id', id);
+    if (cartError) {
+      this.logger.error(`Cart cleanup failed ${id}: ${cartError.message}`);
+      throw new InternalServerErrorException('Failed to delete product');
+    }
+
+    if ((orders.count ?? 0) > 0 || (movements.count ?? 0) > 0) {
+      return this.archive(id, product.name);
+    }
+
+    // No sales and no real stock changes: remove the opening-balance ledger
+    // row and any variants, then the product itself.
+    await this.supabase.from('stock_movements').delete().eq('product_id', id);
+    await this.supabase
+      .from('inventory_variants')
+      .delete()
+      .eq('product_id', id);
     const { error } = await this.supabase
       .from('products')
       .delete()
       .eq('id', id);
     if (error) {
-      // order_items.product_id is ON DELETE RESTRICT, so a product that
-      // has been ordered cannot be deleted. That's a conflict, not a
-      // missing row.
-      if (error.code === '23503') {
-        throw new ConflictException(
-          'Product cannot be deleted because it has been ordered',
-        );
-      }
+      // Another table still points at it: archive rather than fail.
+      if (error.code === '23503') return this.archive(id, product.name);
       this.logger.error(`Failed to delete product ${id}: ${error.message}`);
       throw new InternalServerErrorException('Failed to delete product');
     }
 
     this.invalidateProductCaches();
-    return { message: 'Product deleted successfully' };
+    return { message: 'Product deleted successfully', archived: false };
+  }
+
+  private async archive(id: string, name: string) {
+    const { error } = await this.supabase
+      .from('products')
+      .update({ archived_at: new Date().toISOString(), is_featured: false })
+      .eq('id', id);
+    if (error) {
+      this.logger.error(`Failed to archive product ${id}: ${error.message}`);
+      throw new InternalServerErrorException('Failed to delete product');
+    }
+    this.invalidateProductCaches();
+    return {
+      message: `"${name}" has order or stock history, so it was archived: removed from the shop and admin lists, kept on past orders.`,
+      archived: true,
+    };
   }
 
   private invalidateProductCaches(): void {

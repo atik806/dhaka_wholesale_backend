@@ -423,7 +423,8 @@ export class OrdersService {
     const { data: products, error: prodError } = await this.supabase
       .from('products')
       .select('id, name, price, images, stock_quantity, stock, sizes, colors')
-      .in('id', productIds);
+      .in('id', productIds)
+      .is('archived_at', null);
 
     if (prodError)
       throw new InternalServerErrorException('Failed to verify products');
