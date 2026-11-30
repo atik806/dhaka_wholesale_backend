@@ -58,12 +58,16 @@ export class CategoriesService {
   async findBySlug(slug: string) {
     const { data, error } = await this.supabase
       .from('categories')
-      .select('*')
+      .select('*, products(count)')
       .eq('slug', slug)
       .single();
 
     if (error || !data) throw new NotFoundException('Category not found');
-    return data;
+    const { products, ...category } = data;
+    return {
+      ...category,
+      product_count: (products as { count: number }[] | null)?.[0]?.count ?? 0,
+    };
   }
 
   async getChildIds(parentId: string): Promise<string[]> {
