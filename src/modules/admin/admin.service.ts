@@ -31,9 +31,12 @@ export class AdminService {
     chartFromDate.setDate(chartFromDate.getDate() - (chartDays - 1));
     const chartFromIso = chartFromDate.toISOString();
 
+    // Hosted PostgREST has aggregate functions disabled (PGRST123), so a
+    // `total.sum()` select always fails. Sum the paid totals here instead of
+    // making a doomed aggregate call plus a fallback query on every load.
     let revenueQuery = this.supabase
       .from('orders')
-      .select('total.sum()')
+      .select('total')
       .eq('payment_status', 'paid');
 
     if (query?.from) {
@@ -56,7 +59,7 @@ export class AdminService {
       { count: totalProducts },
       { count: totalOrders },
       { count: totalUsers },
-      { data: revenueAgg, error: revenueError },
+      { data: paidRows, error: revenueError },
       { data: chartOrders, error: chartError },
       { data: recentOrders },
       { data: lowStockProducts },
@@ -108,30 +111,10 @@ export class AdminService {
     if (chartError)
       this.logger.warn(`Dashboard chart query failed: ${chartError.message}`);
 
-    const revenueRow = Array.isArray(revenueAgg) ? revenueAgg[0] : revenueAgg;
-    const rawSum =
-      (revenueRow as { sum?: number; total?: number } | null | undefined)
-        ?.sum ?? (revenueRow as { total?: number } | null | undefined)?.total;
-    let totalRevenue = Number(rawSum);
-
-    // Fallback if aggregate is unavailable/unsupported
-    if (
-      rawSum === undefined ||
-      rawSum === null ||
-      !Number.isFinite(totalRevenue)
-    ) {
-      let fallback = this.supabase
-        .from('orders')
-        .select('total')
-        .eq('payment_status', 'paid');
-      if (query?.from) fallback = fallback.gte('created_at', query.from);
-      if (query?.to) fallback = fallback.lte('created_at', query.to);
-      const { data: paidRows } = await fallback;
-      totalRevenue = (paidRows || []).reduce(
-        (sum, o) => sum + (o.total || 0),
-        0,
-      );
-    }
+    const totalRevenue = (paidRows || []).reduce(
+      (sum, o) => sum + (Number(o.total) || 0),
+      0,
+    );
 
     // Build daily revenue data for chart (last 30 days)
     const dailyMap: Record<string, { revenue: number; orders: number }> = {};
@@ -172,6 +155,38 @@ export class AdminService {
       recentOrders: recentOrders || [],
       lowStockProducts: lowStockProducts || [],
       revenueData,
+    };
+  }
+
+  /**
+   * The three counts the admin sidebar shows as badges. The sidebar polls
+   * this, so it runs three head-only count queries instead of the full
+   * dashboard (ten queries plus the 30-day chart rows).
+   */
+  async getBadgeCounts() {
+    const [
+      { count: pendingOrders },
+      { count: unreadMessages },
+      { count: pendingBugs },
+    ] = await Promise.all([
+      this.supabase
+        .from('orders')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pending'),
+      this.supabase
+        .from('contact_messages')
+        .select('id', { count: 'exact', head: true })
+        .eq('is_read', false),
+      this.supabase
+        .from('bug_reports')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pending'),
+    ]);
+
+    return {
+      pendingOrders: pendingOrders || 0,
+      unreadMessages: unreadMessages || 0,
+      pendingBugs: pendingBugs || 0,
     };
   }
 
