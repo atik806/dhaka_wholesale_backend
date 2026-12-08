@@ -11,6 +11,7 @@ import type {
   CreateOrderDto,
   CheckoutOrderDto,
 } from './dto/create-order.dto.js';
+import type { ManualOrderDto } from './dto/manual-order.dto.js';
 import { createSupabaseAdminClient } from '../../config/supabase.config.js';
 import { OffersService } from '../offers/offers.service.js';
 import { PromotionsService } from '../offers/promotions.service.js';
@@ -71,6 +72,37 @@ export function withOrderNote<T extends object>(
 ): T & { order_note?: string } {
   const note = orderNote(notes);
   return note ? { ...address, order_note: note } : address;
+}
+
+const MANUAL_AREA_LABELS: Record<ManualOrderDto['area'], string> = {
+  inside: 'Inside Dhaka',
+  outside: 'Outside Dhaka',
+  pickup: 'Store pickup',
+};
+
+/**
+ * Money for a manual order, all rounded to the paisa. The discount never
+ * exceeds the items and the advance never exceeds the total, so the stored
+ * totals always reconcile (orders_totals_reconcile).
+ */
+export function manualOrderTotals(
+  dto: Pick<
+    ManualOrderDto,
+    'items' | 'delivery_charge' | 'discount' | 'advance'
+  >,
+) {
+  const itemsTotal = roundMoney(
+    dto.items.reduce(
+      (sum, item) => sum + roundMoney(item.unit_price) * item.quantity,
+      0,
+    ),
+  );
+  const discount = Math.min(roundMoney(dto.discount), itemsTotal);
+  const subtotal = roundMoney(itemsTotal - discount);
+  const shipping = roundMoney(dto.delivery_charge);
+  const total = roundMoney(subtotal + shipping);
+  const advance = Math.min(roundMoney(dto.advance), total);
+  return { itemsTotal, discount, subtotal, shipping, total, advance };
 }
 
 @Injectable()
@@ -142,11 +174,11 @@ export class OrdersService {
       );
     }
 
-    const { data, error } = await this.supabase.rpc('place_order', {
-      p_user_id: userId,
-      p_idempotency_key: dto.idempotency_key ?? null,
-      p_request_hash: this.requestHash(input),
-      p_order: {
+    return this.submitOrder({
+      userId,
+      idempotencyKey: dto.idempotency_key ?? null,
+      requestHash: this.requestHash(input),
+      order: {
         subtotal: roundMoney(subtotal),
         shipping_cost: shippingCost,
         tax: roundMoney(tax),
@@ -168,7 +200,28 @@ export class OrdersService {
         coupon_per_customer_limit:
           promotion.coupon_limits?.per_customer_limit ?? null,
       },
-      p_items: items,
+      items,
+    });
+  }
+
+  /**
+   * One place_order() transaction: the order header and its items (whose
+   * insert decrements stock and writes the stock ledger) commit or roll back
+   * together, and a repeated idempotency key replays the original order.
+   */
+  private async submitOrder(input: {
+    userId: string;
+    idempotencyKey: string | null;
+    requestHash: string;
+    order: Record<string, unknown>;
+    items: OrderItemSnapshot[];
+  }) {
+    const { data, error } = await this.supabase.rpc('place_order', {
+      p_user_id: input.userId,
+      p_idempotency_key: input.idempotencyKey,
+      p_request_hash: input.requestHash,
+      p_order: input.order,
+      p_items: input.items,
     });
 
     if (error) {
@@ -236,6 +289,122 @@ export class OrdersService {
         `Order ${orderId} placed but cart clear failed: ${error.message}`,
       );
     }
+  }
+
+  /**
+   * Record an order taken outside the website (Admin > Manual Receipt).
+   * The admin's agreed prices, delivery charge and discount are stored as
+   * given; everything else matches a website order: the customer is the
+   * phone number's guest account, stock is taken in the same transaction and
+   * the order starts as pending for the normal review and delivery flow.
+   */
+  async createManualOrder(dto: ManualOrderDto, actorId: string) {
+    const productIds = [...new Set(dto.items.map((i) => i.product_id))];
+    const { data: products, error: prodError } = await this.supabase
+      .from('products')
+      .select('id, name, price, images, stock_quantity, stock, sizes, colors')
+      .in('id', productIds)
+      .is('archived_at', null);
+
+    if (prodError)
+      throw new InternalServerErrorException('Failed to verify products');
+    if (!products || products.length !== productIds.length) {
+      throw new BadRequestException(
+        'One or more products are no longer in the shop',
+      );
+    }
+
+    const productMap = new Map(products.map((p) => [p.id as string, p]));
+    this.assertCheckoutStock(dto.items, productMap);
+    const variants = this.resolveVariants(
+      dto.items.map((item) => ({
+        ...item,
+        product: productMap.get(item.product_id),
+      })),
+    );
+
+    const totals = manualOrderTotals(dto);
+    const customerId = await this.findOrCreateGuestCustomer(
+      dto.customer.phone,
+      dto.customer.name,
+    );
+
+    const items: OrderItemSnapshot[] = dto.items.map((item, index) => {
+      const product = productMap.get(item.product_id)!;
+      return {
+        product_id: item.product_id,
+        product_name: product.name as string,
+        product_image: variantImage(product, variants[index].color),
+        price: roundMoney(item.unit_price),
+        original_price: Number(product.price) || 0,
+        quantity: item.quantity,
+        selected_size: variants[index].size,
+        selected_color: variants[index].color,
+      };
+    });
+
+    const address = withOrderNote(
+      {
+        firstName: dto.customer.name,
+        lastName: '',
+        phone: dto.customer.phone,
+        address:
+          dto.customer.address || (dto.area === 'pickup' ? 'Store pickup' : ''),
+        city: MANUAL_AREA_LABELS[dto.area],
+        manual_order: {
+          source: dto.source,
+          area: dto.area,
+          receipt_number: dto.receipt_number || null,
+          advance: totals.advance,
+          created_by: actorId,
+        },
+      },
+      dto.note,
+    );
+
+    const { idempotency_key: idempotencyKey, ...request } = dto;
+    const { orderId } = await this.submitOrder({
+      userId: customerId,
+      idempotencyKey,
+      requestHash: createHash('sha256')
+        .update(JSON.stringify(request))
+        .digest('hex'),
+      order: {
+        subtotal: totals.subtotal,
+        shipping_cost: totals.shipping,
+        tax: 0,
+        total: totals.total,
+        shipping_address: address,
+        payment_method: 'cod',
+        // The column only knows the two courier zones; pickup is recorded
+        // in manual_order.area and costs what the admin entered.
+        delivery_zone:
+          dto.area === 'outside' ? 'outside_dhaka' : 'inside_dhaka',
+        original_subtotal: totals.itemsTotal,
+        combo_discount: 0,
+        // Shown as "Discount" for orders without a coupon code.
+        coupon_discount: totals.discount,
+        discount_total: totals.discount,
+        coupon_code: null,
+        applied_combos: [],
+        coupon_max_redemptions: null,
+        coupon_per_customer_limit: null,
+      },
+      items,
+    });
+
+    const { data, error } = await this.supabase
+      .from('orders')
+      .select(
+        '*, order_items(id,order_id,product_id,product_name,product_image,price,quantity,selected_size,selected_color,created_at)',
+      )
+      .eq('id', orderId)
+      .single();
+    if (error || !data)
+      throw new InternalServerErrorException(
+        'Order saved but could not be read',
+      );
+    return data;
   }
 
   async findByUser(userId: string, page = 1, limit = 10) {
