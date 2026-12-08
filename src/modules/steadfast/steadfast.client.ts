@@ -35,6 +35,12 @@ export function steadfastConfigured(): boolean {
 
 type Fetch = typeof fetch;
 
+type SteadfastReply = Record<string, unknown> & {
+  status?: number;
+  message?: string;
+  errors?: unknown;
+};
+
 export class SteadfastClient {
   constructor(private readonly fetcher: Fetch = fetch) {}
 
@@ -61,31 +67,41 @@ export class SteadfastClient {
         'Steadfast could not be reached. Try again in a minute.',
       );
     }
-    const json = (await res.json().catch(() => null)) as
+    const raw = await res.text().catch(() => '');
+    let json:
       | (Record<string, unknown> & {
           status?: number;
           message?: string;
           errors?: unknown;
         })
-      | null;
+      | null = null;
+    try {
+      json = raw ? (JSON.parse(raw) as SteadfastReply) : null;
+    } catch {
+      json = null;
+    }
     if (
       !res.ok ||
       !json ||
       (typeof json.status === 'number' && json.status >= 400)
     ) {
+      // Steadfast says "missing API credentials" for bad keys, but a bare
+      // "Unauthorized Access" for a tracking code it does not recognise.
+      if (/missing api credentials/i.test(json?.message ?? raw))
+        throw new BadGatewayException(
+          'Steadfast rejected the API keys. Check STEADFAST_API_KEY and STEADFAST_SECRET_KEY.',
+        );
       const detail =
         json?.errors && typeof json.errors === 'object'
           ? Object.values(json.errors as Record<string, unknown>)
               .flat()
               .join(' ')
-          : json?.message;
+          : json?.message || raw.slice(0, 200);
       throw new BadGatewayException(
-        res.status === 401 || res.status === 403
-          ? 'Steadfast rejected the API keys. Check STEADFAST_API_KEY and STEADFAST_SECRET_KEY.'
-          : `Steadfast: ${detail || 'request failed (' + res.status + ')'}`,
+        `Steadfast: ${detail || 'request failed (' + res.status + ')'}`,
       );
     }
-    return json as T;
+    return json as unknown as T;
   }
 
   async createOrder(
@@ -103,10 +119,18 @@ export class SteadfastClient {
   }
 
   async statusByTrackingCode(code: string): Promise<string> {
-    const res = await this.call<{ delivery_status?: string }>(
-      `/status_by_trackingcode/${encodeURIComponent(code)}`,
-    );
-    return res.delivery_status ?? '';
+    try {
+      const res = await this.call<{ delivery_status?: string }>(
+        `/status_by_trackingcode/${encodeURIComponent(code)}`,
+      );
+      return res.delivery_status ?? '';
+    } catch (e) {
+      if (/Unauthorized Access$/.test((e as Error).message))
+        throw new BadGatewayException(
+          `Steadfast doesn't recognise tracking code ${code}.`,
+        );
+      throw e;
+    }
   }
 
   async balance(): Promise<number | null> {
