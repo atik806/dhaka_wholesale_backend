@@ -8,6 +8,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { AuthGuard } from '../../common/guards/auth.guard.js';
 import { RolesGuard } from '../../common/guards/roles.guard.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
@@ -31,7 +32,9 @@ export class SteadfastController {
     return this.steadfast.summary();
   }
 
+  // Each sync can make up to 60 calls to Steadfast; keep it from being spammed.
   @Post('sync')
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   @HttpCode(200)
   @Permission('shipments.manage')
   syncAll(@CurrentUser() u: JwtUser) {
@@ -39,12 +42,14 @@ export class SteadfastController {
   }
 
   @Post('orders/:id')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   @Permission('shipments.manage')
   send(@CurrentUser() u: JwtUser, @Param('id', UuidParamPipe) id: string) {
     return this.steadfast.send(id, u.id);
   }
 
   @Post('orders/:id/track')
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @HttpCode(200)
   @Permission('shipments.manage')
   track(@CurrentUser() u: JwtUser, @Param('id', UuidParamPipe) id: string) {
@@ -52,7 +57,12 @@ export class SteadfastController {
   }
 }
 
-/** Public endpoint Steadfast calls on every parcel update. */
+/**
+ * Public endpoint Steadfast calls on every parcel update. Every call comes
+ * from Steadfast's servers, so the per-IP limit would drop updates on a busy
+ * day; the bearer token already keeps everyone else out.
+ */
+@SkipThrottle()
 @Controller('webhooks/steadfast')
 export class SteadfastWebhookController {
   constructor(private readonly steadfast: SteadfastService) {}
