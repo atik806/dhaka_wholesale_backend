@@ -96,8 +96,10 @@ export class UpstashThrottlerStorage implements ThrottlerStorage {
  * (local dev, tests).
  */
 export function createThrottlerStorage(): ThrottlerStorage | undefined {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  // Upstash's own names, or the ones Vercel's Upstash integration adds.
+  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const token =
+    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
   if (!url || !token) {
     if (process.env.VERCEL) {
       new Logger('Throttler').warn(

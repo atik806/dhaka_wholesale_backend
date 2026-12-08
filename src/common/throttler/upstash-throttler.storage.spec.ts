@@ -1,5 +1,8 @@
 import { Redis } from '@upstash/redis';
-import { UpstashThrottlerStorage } from './upstash-throttler.storage';
+import {
+  UpstashThrottlerStorage,
+  createThrottlerStorage,
+} from './upstash-throttler.storage';
 import { clientIpTracker } from './client-ip.tracker';
 
 function storageWith(evalImpl: jest.Mock) {
@@ -84,5 +87,33 @@ describe('clientIpTracker', () => {
     await expect(
       clientIpTracker(req({ 'x-forwarded-for': '5.6.7.8, 10.0.0.2' })),
     ).resolves.toBe('5.6.7.8');
+  });
+});
+
+describe('createThrottlerStorage', () => {
+  const keys = [
+    'UPSTASH_REDIS_REST_URL',
+    'UPSTASH_REDIS_REST_TOKEN',
+    'KV_REST_API_URL',
+    'KV_REST_API_TOKEN',
+    'VERCEL',
+  ];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  afterEach(() => {
+    for (const k of keys)
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+  });
+
+  it('stays in memory without credentials', () => {
+    for (const k of keys) delete process.env[k];
+    expect(createThrottlerStorage()).toBeUndefined();
+  });
+
+  it("uses Upstash's names or the ones Vercel's integration adds", () => {
+    for (const k of keys) delete process.env[k];
+    process.env.KV_REST_API_URL = 'https://example.upstash.io';
+    process.env.KV_REST_API_TOKEN = 't';
+    expect(createThrottlerStorage()).toBeInstanceOf(UpstashThrottlerStorage);
   });
 });
