@@ -22,6 +22,8 @@ import { SiteSettingsModule } from './modules/site-settings/site-settings.module
 import { CacheModule } from './common/cache/cache.module.js';
 import { HttpCacheInterceptor } from './common/interceptors/http-cache.interceptor.js';
 import { OffersModule } from './modules/offers/offers.module.js';
+import { createThrottlerStorage } from './common/throttler/upstash-throttler.storage.js';
+import { clientIpTracker } from './common/throttler/client-ip.tracker.js';
 
 @Module({
   imports: [
@@ -30,12 +32,17 @@ import { OffersModule } from './modules/offers/offers.module.js';
     }),
     CacheModule,
     OffersModule,
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000,
-        limit: 60,
-      },
-    ]),
+    ThrottlerModule.forRoot({
+      throttlers: [
+        {
+          ttl: 60000,
+          limit: 60,
+        },
+      ],
+      // Shared Upstash counters in production; in-memory when unconfigured.
+      storage: createThrottlerStorage(),
+      getTracker: clientIpTracker,
+    }),
     OperationsModule,
     AuthModule,
     CategoriesModule,
