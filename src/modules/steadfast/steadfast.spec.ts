@@ -261,3 +261,52 @@ describe('SteadfastService', () => {
     });
   });
 });
+
+describe('SteadfastClient errors', () => {
+  const reply = (status: number, body: string) =>
+    jest.fn().mockResolvedValue(new Response(body, { status }));
+  beforeEach(() => {
+    process.env.STEADFAST_API_KEY = 'k';
+    process.env.STEADFAST_SECRET_KEY = 's';
+  });
+
+  it('names bad keys, unknown tracking codes and validation errors', async () => {
+    await expect(
+      new SteadfastClient(
+        reply(
+          401,
+          '{"status":401,"message":"Unauthorized Access (missing API credentials)"}',
+        ),
+      ).balance(),
+    ).rejects.toThrow('rejected the API keys');
+    await expect(
+      new SteadfastClient(
+        reply(401, 'Unauthorized Access'),
+      ).statusByTrackingCode('NOPE'),
+    ).rejects.toThrow("doesn't recognise tracking code NOPE");
+    await expect(
+      new SteadfastClient(
+        reply(
+          200,
+          '{"status":400,"errors":{"recipient_phone":["The recipient phone field is required."]}}',
+        ),
+      ).createOrder({
+        invoice: 'x',
+        recipient_name: 'a',
+        recipient_phone: '',
+        recipient_address: 'abcde',
+        cod_amount: 0,
+      }),
+    ).rejects.toThrow('Steadfast: The recipient phone field is required.');
+  });
+
+  it('sends the keys with a JSON Accept header', async () => {
+    const fetcher = reply(200, '{"status":200,"current_balance":0}');
+    await expect(new SteadfastClient(fetcher).balance()).resolves.toBe(0);
+    expect(fetcher.mock.calls[0][1].headers).toMatchObject({
+      'Api-Key': 'k',
+      'Secret-Key': 's',
+      Accept: 'application/json',
+    });
+  });
+});
