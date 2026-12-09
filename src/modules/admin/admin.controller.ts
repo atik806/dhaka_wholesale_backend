@@ -144,6 +144,15 @@ export class AdminController {
     return this.adminService.getDashboardStats(query);
   }
 
+  @Get('badges')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('admin')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get admin sidebar badge counts' })
+  async getBadges() {
+    return this.adminService.getBadgeCounts();
+  }
+
   @Get('orders')
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('admin')
