@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import { Logger } from '@nestjs/common';
+import { startKeepAlive } from './common/keep-alive/keep-alive.js';
 
 async function bootstrap() {
   const required = [
@@ -78,6 +79,7 @@ async function bootstrap() {
 
   const port = process.env.PORT ?? 5000;
   await app.listen(port);
+  startKeepAlive();
   logger.log(`Application is running on: http://localhost:${port}`);
   if (process.env.ENABLE_SWAGGER === 'true') {
     logger.log(`Swagger docs: http://localhost:${port}/api/docs`);

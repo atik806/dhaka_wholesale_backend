@@ -23,7 +23,11 @@ import { CacheModule } from './common/cache/cache.module.js';
 import { HttpCacheInterceptor } from './common/interceptors/http-cache.interceptor.js';
 import { OffersModule } from './modules/offers/offers.module.js';
 import { createThrottlerStorage } from './common/throttler/upstash-throttler.storage.js';
-import { clientIpTracker } from './common/throttler/client-ip.tracker.js';
+import {
+  clientIpTracker,
+  loginPeerTracker,
+  skipLoginPeerLimit,
+} from './common/throttler/client-ip.tracker.js';
 
 @Module({
   imports: [
@@ -37,6 +41,13 @@ import { clientIpTracker } from './common/throttler/client-ip.tracker.js';
         {
           ttl: 60000,
           limit: 60,
+        },
+        {
+          name: 'loginPeer',
+          ttl: 60000,
+          limit: 20,
+          getTracker: loginPeerTracker,
+          skipIf: skipLoginPeerLimit,
         },
       ],
       // Shared Upstash counters in production; in-memory when unconfigured.

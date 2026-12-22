@@ -133,6 +133,15 @@ npm run start:prod
 
 Set the production environment variables (see `.env.example`) and make sure the frontend origin is listed in `CORS_ORIGIN`. On Vercel, also set `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` — in-memory rate limits reset on every cold start and aren't shared between instances.
 
+### Render
+
+Web service, Node runtime, health check path `/api/health`:
+
+- Build: `npm ci --include=dev && npm run build`
+- Start: `npm run start:prod`
+
+The free plan sleeps after 15 minutes without traffic, so the server requests its own `/api/health` every 10 minutes (`src/common/keep-alive`) and `.github/workflows/keep-alive.yml` does the same from outside. One always-on service uses up to 744 of the workspace's 750 free hours a month, so other free services in that workspace should stay suspended.
+
 ## Related
 
 - Frontend: [dhaka-wholesale-frontend](../dhaka-wholesale-frontend)
