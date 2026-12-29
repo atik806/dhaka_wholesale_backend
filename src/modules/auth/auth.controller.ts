@@ -40,6 +40,7 @@ import {
   clearAuthCookies,
   readAuthCookies,
 } from '../../common/auth/auth-cookies.js';
+import { refreshTracker } from '../../common/throttler/client-ip.tracker.js';
 
 const SyncProfileSchema = z.object({
   name: z.string().transform((v) => v || 'User'),
@@ -131,7 +132,9 @@ export class AuthController {
   }
 
   @Post('refresh')
-  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Throttle({
+    default: { limit: 5, ttl: 60000, getTracker: refreshTracker },
+  })
   @ApiOperation({ summary: 'Refresh access token using refresh token' })
   async refreshToken(
     @Req() req: Request,
