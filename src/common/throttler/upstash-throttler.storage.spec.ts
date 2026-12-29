@@ -46,6 +46,18 @@ describe('UpstashThrottlerStorage', () => {
     expect(record.timeToBlockExpire).toBe(60);
   });
 
+  it('counts reads in memory without asking Redis', async () => {
+    const evalMock = jest.fn();
+    const storage = storageWith(evalMock);
+
+    const first = await storage.increment('k', 60_000, 1, 60_000, 'read');
+    const second = await storage.increment('k', 60_000, 1, 60_000, 'read');
+
+    expect([first.isBlocked, second.isBlocked]).toEqual([false, true]);
+    expect(evalMock).not.toHaveBeenCalled();
+    storage['memory'].onApplicationShutdown();
+  });
+
   it('fails open to in-memory counting when Redis errors', async () => {
     const evalMock = jest.fn().mockRejectedValue(new Error('down'));
     const storage = storageWith(evalMock);
@@ -56,7 +68,7 @@ describe('UpstashThrottlerStorage', () => {
 
     expect(first.isBlocked).toBe(false);
     expect(second.isBlocked).toBe(true);
-    storage['fallback'].onApplicationShutdown();
+    storage['memory'].onApplicationShutdown();
   });
 });
 

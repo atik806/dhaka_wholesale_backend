@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import { Redis } from '@upstash/redis';
+import { READ_THROTTLER } from './client-ip.tracker.js';
 
 type ThrottlerStorageRecord = Awaited<
   ReturnType<ThrottlerStorage['increment']>
@@ -43,7 +44,8 @@ return { hits, windowMs, 0, 0 }
  */
 export class UpstashThrottlerStorage implements ThrottlerStorage {
   private readonly logger = new Logger(UpstashThrottlerStorage.name);
-  private readonly fallback = new ThrottlerStorageService();
+  /** Counts reads, and everything while Redis is unreachable. */
+  private readonly memory = new ThrottlerStorageService();
   private lastErrorLoggedAt = 0;
 
   constructor(private readonly redis: Redis) {}
@@ -55,6 +57,18 @@ export class UpstashThrottlerStorage implements ThrottlerStorage {
     blockDuration: number,
     throttlerName: string,
   ): Promise<ThrottlerStorageRecord> {
+    // The database is in us-east-1 and the API in Singapore: asking it takes
+    // 0.2 s, longer than most reads themselves. The API is one long-running
+    // process, so its own memory counts reads just as well.
+    if (throttlerName === READ_THROTTLER) {
+      return this.memory.increment(
+        key,
+        ttl,
+        limit,
+        blockDuration,
+        throttlerName,
+      );
+    }
     const base = `${KEY_PREFIX}:${throttlerName}:${key}`;
     try {
       const [totalHits, windowMs, blocked, blockMs] = await this.redis.eval<
@@ -79,7 +93,7 @@ export class UpstashThrottlerStorage implements ThrottlerStorage {
           `Upstash rate-limit storage failed, using in-memory fallback: ${(err as Error).message}`,
         );
       }
-      return this.fallback.increment(
+      return this.memory.increment(
         key,
         ttl,
         limit,

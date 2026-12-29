@@ -24,8 +24,11 @@ import { HttpCacheInterceptor } from './common/interceptors/http-cache.intercept
 import { OffersModule } from './modules/offers/offers.module.js';
 import { createThrottlerStorage } from './common/throttler/upstash-throttler.storage.js';
 import {
+  READ_THROTTLER,
   clientIpTracker,
+  isRead,
   loginPeerTracker,
+  readLimit,
   skipLoginPeerLimit,
 } from './common/throttler/client-ip.tracker.js';
 
@@ -41,6 +44,13 @@ import {
         {
           ttl: 60000,
           limit: 60,
+          skipIf: isRead,
+        },
+        {
+          name: READ_THROTTLER,
+          ttl: 60000,
+          limit: readLimit,
+          skipIf: (context) => !isRead(context),
         },
         {
           name: 'loginPeer',
@@ -50,7 +60,8 @@ import {
           skipIf: skipLoginPeerLimit,
         },
       ],
-      // Shared Upstash counters in production; in-memory when unconfigured.
+      // Writes: shared Upstash counters in production, in memory when
+      // unconfigured. Reads: always in memory.
       storage: createThrottlerStorage(),
       getTracker: clientIpTracker,
     }),
